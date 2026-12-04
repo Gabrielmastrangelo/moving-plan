@@ -1,0 +1,4 @@
+# Original sketch photos: they carry GPS location metadata — keep them off the public site.
+*.HEIC
+*.heic
+.DS_Store

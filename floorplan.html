@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>New place — floor plan</title>
+<style>
+  :root { --ink:#222; --muted:#777; --wall:#333; --fixed:#d9d4c7; --win:#3b82c4; --unsure:#d97706; --furn:#7aa6d6; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.4 -apple-system, system-ui, sans-serif; color:var(--ink); display:flex; height:100vh; }
+  aside { width:290px; padding:14px; border-right:1px solid #ddd; overflow:auto; background:#fafaf8; }
+  main { flex:1; overflow:auto; padding:10px; }
+  h1 { font-size:17px; margin:0 0 4px; }
+  h2 { font-size:13px; margin:16px 0 6px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+  p.note { color:var(--muted); font-size:12px; margin:4px 0; }
+  select, input, button { font:inherit; }
+  .row { display:flex; gap:6px; margin:4px 0; align-items:center; }
+  .row input { width:100%; padding:4px 6px; }
+  .row input.num { width:70px; }
+  button { padding:5px 10px; border:1px solid #bbb; background:#fff; border-radius:5px; cursor:pointer; }
+  button:hover { background:#f0f0f0; }
+  ul#items { list-style:none; padding:0; margin:0; }
+  ul#items li { display:flex; justify-content:space-between; align-items:center; padding:3px 4px; border-radius:4px; cursor:pointer; font-size:13px; }
+  ul#items li.sel { background:#e3eefa; }
+  ul#items li button { padding:1px 6px; font-size:12px; }
+  .legend span { display:inline-block; width:12px; height:12px; vertical-align:middle; margin-right:4px; border:1px solid #999; }
+  textarea { width:100%; height:90px; font:11px monospace; }
+  svg { width:100%; height:auto; min-width:900px; background:#fff; }
+  .furn { cursor:grab; }
+  .furn.sel .outline { stroke:#1d4ed8; stroke-width:.035; }
+</style>
+</head>
+<body>
+<aside>
+  <h1>New place — floor plan</h1>
+  <p class="note">Drawn to scale from the hand sketches (meters). Grid = 0.5 m. <b style="color:var(--unsure)">Orange dashed</b> = assumed, not measured.</p>
+
+  <h2>Add furniture</h2>
+  <div class="row"><select id="preset" style="width:100%"></select></div>
+  <div class="row"><input id="fname" placeholder="Name (e.g. Our sofa)"></div>
+  <div class="row">W <input id="fw" class="num" type="number" step="1"> × D <input id="fd" class="num" type="number" step="1"> cm</div>
+  <div class="row"><button id="add">Add to plan</button></div>
+  <p class="note">Drag to move. Click an item, then use the <b>⟲ ⟳</b> buttons beside it (or <b>R</b> / <b>Shift+R</b>) to turn it. The dark edge on beds and sofas is the headboard / back. <b>Delete</b> removes. Saved automatically in this browser.</p>
+
+  <h2>On the plan</h2>
+  <ul id="items"></ul>
+
+  <h2>Suggested layouts</h2>
+  <div class="row"><button data-layout="A">Option A — all in bedroom</button></div>
+  <div class="row"><button data-layout="B">Option B — dresser in living room</button></div>
+  <div class="row"><button data-layout="C">Option C — both desks by the window</button></div>
+  <div class="row"><button data-layout="D">Option D — desks apart, dining by window</button></div>
+  <p class="note">Loading one replaces what's on the plan.</p>
+  <p class="note" id="status" style="color:#15803d"></p>
+
+  <h2>Share a layout</h2>
+  <div class="row"><button id="exp">Export</button><button id="imp">Import</button><button id="clr">Clear all</button></div>
+  <textarea id="io" placeholder="Export puts the layout here — paste it to Claude, or paste one here and press Import."></textarea>
+
+  <h2>Legend</h2>
+  <div class="legend">
+    <div><span style="background:var(--fixed)"></span>Kitchen / built-ins</div>
+    <div><span style="background:#fff;border-color:var(--win)"></span>Window / glass door</div>
+    <div><span style="background:#fff;border:1px dashed var(--unsure)"></span>Assumed (to confirm)</div>
+    <div><span style="background:var(--furn)"></span>Furniture</div>
+  </div>
+</aside>
+<main><svg id="plan" xmlns="http://www.w3.org/2000/svg"></svg></main>
+
+<script>
+// ---------- Geometry (meters). Origins of each room's interior top-left corner. ----------
+const B = { x:0.5, y:0.9, w:3.44, h:3.09 };   // bedroom
+const L = { x:6.9, y:0.9, w:5.06, h:5.94 };   // living + kitchen
+const VIEW = { w:13.6, h:7.6 };
+const AISLE = 1.0;  // kitchen aisle — NOT measured
+
+const svg = document.getElementById('plan');
+svg.setAttribute('viewBox', `0 0 ${VIEW.w} ${VIEW.h}`);
+const NS = 'http://www.w3.org/2000/svg';
+function el(tag, attrs, parent = svg, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  parent.appendChild(e); return e;
+}
+const T = (x, y, s, opts = {}) => el('text', { x, y, 'font-size': opts.size || .14, fill: opts.fill || '#222',
+  'text-anchor': opts.anchor || 'middle', 'dominant-baseline': 'middle', 'font-weight': opts.bold ? 600 : 400,
+  transform: opts.rot ? `rotate(${opts.rot} ${x} ${y})` : '' }, opts.parent || svg, s);
+
+// grid
+const grid = el('g', { stroke:'#eee', 'stroke-width':.01 });
+for (let x = 0; x <= VIEW.w; x += .5) el('line', { x1:x, y1:0, x2:x, y2:VIEW.h }, grid);
+for (let y = 0; y <= VIEW.h; y += .5) el('line', { x1:0, y1:y, x2:VIEW.w, y2:y }, grid);
+
+const fixed = el('g', {});
+const WALL = .1;
+
+function room(r) { el('rect', { x:r.x, y:r.y, width:r.w, height:r.h, fill:'#fff', stroke:'var(--wall)', 'stroke-width':WALL }, fixed); }
+// gap in a wall (white line over the wall)
+function gap(x1, y1, x2, y2) { el('line', { x1, y1, x2, y2, stroke:'#fff', 'stroke-width':WALL + .02 }, fixed); }
+function windowOn(x1, y1, x2, y2, unsure) {
+  gap(x1, y1, x2, y2);
+  const horiz = y1 === y2, o = .03;
+  const a = horiz ? [[x1, y1 - o, x2, y2 - o], [x1, y1 + o, x2, y2 + o]] : [[x1 - o, y1, x2 - o, y2], [x1 + o, y1, x2 + o, y2]];
+  for (const [p, q, r, s] of a) el('line', { x1:p, y1:q, x2:r, y2:s, stroke: unsure ? 'var(--unsure)' : 'var(--win)', 'stroke-width':.025,
+    'stroke-dasharray': unsure ? '.06 .04' : '' }, fixed);
+}
+function box(x, y, w, h, label, opts = {}) {
+  el('rect', { x, y, width:w, height:h, fill: opts.fill || 'var(--fixed)', stroke: opts.unsure ? 'var(--unsure)' : '#999',
+    'stroke-width':.02, 'stroke-dasharray': opts.unsure ? '.06 .04' : '' }, fixed);
+  if (label) T(x + w / 2, y + h / 2, label, { size: opts.size || .12, rot: opts.rot, parent: fixed });
+}
+function dim(x1, y1, x2, y2, label, off = .25) {
+  const horiz = y1 === y2;
+  const [a, b, c, d] = horiz ? [x1, y1 - off, x2, y2 - off] : [x1 - off, y1, x2 - off, y2];
+  el('line', { x1:a, y1:b, x2:c, y2:d, stroke:'#888', 'stroke-width':.01 }, fixed);
+  for (const [p, q] of [[a, b], [c, d]]) el('line', horiz ? { x1:p, y1:q - .06, x2:p, y2:q + .06 } : { x1:p - .06, y1:q, x2:p + .06, y2:q }, fixed)
+    .setAttribute('style', 'stroke:#888;stroke-width:.01');
+  T((a + c) / 2 + (horiz ? 0 : -.12), (b + d) / 2 + (horiz ? -.1 : 0), label, { size:.12, fill:'#666', rot: horiz ? 0 : -90, parent: fixed });
+}
+// door: hinge point, leaf length, direction the leaf lies when open, sweep
+function door(hx, hy, len, dir, toward, unsure) {
+  // dir: unit vector along the wall from hinge to the opening's far edge; toward: unit vector into the room
+  gap(hx, hy, hx + dir[0] * len, hy + dir[1] * len);
+  const ox = hx + toward[0] * len, oy = hy + toward[1] * len;
+  const ex = hx + dir[0] * len, ey = hy + dir[1] * len;
+  const col = unsure ? 'var(--unsure)' : '#555';
+  el('line', { x1:hx, y1:hy, x2:ox, y2:oy, stroke:col, 'stroke-width':.03 }, fixed);
+  const cross = dir[0] * toward[1] - dir[1] * toward[0];
+  el('path', { d:`M ${ox} ${oy} A ${len} ${len} 0 0 ${cross > 0 ? 0 : 1} ${ex} ${ey}`, fill:'none', stroke:col,
+    'stroke-width':.015, 'stroke-dasharray':'.05 .04' }, fixed);
+}
+
+// ---------- Bedroom ----------
+room(B);
+T(B.x + 1.3, B.y + .45, 'BEDROOM', { bold:true, size:.18 });
+T(B.x + 1.3, B.y + .68, '3.44 × 3.09 m · 10.6 m²', { size:.12, fill:'#666' });
+dim(B.x, B.y, B.x + B.w, B.y, '3.44', .3);
+dim(B.x, B.y, B.x, B.y + B.h, '3.09', .3);
+// built-in closet in the right wall (outside the 3.44); position read from sketch (~0.37 → 2.55 from top)
+gap(B.x + B.w, B.y + .37, B.x + B.w, B.y + 2.55);
+box(B.x + B.w + WALL / 2, B.y + .37, .64, 2.18, 'built-in closet 0.64 × 2.18', { rot:-90, fill:'#ece6d6', size:.1 });
+el('line', { x1:B.x + B.w, y1:B.y + .37, x2:B.x + B.w, y2:B.y + 2.55, stroke:'#999', 'stroke-width':.02, 'stroke-dasharray':'.08 .05' }, fixed);
+// door near top-right, opens in (size/position assumed)
+door(B.x + B.w - .04, B.y, .85, [-1, 0], [0, 1], true);
+T(B.x + B.w - .45, B.y - .15, 'door (opens in)', { size:.1, fill:'var(--unsure)' });
+// window bottom
+windowOn(B.x + 1.08, B.y + B.h, B.x + 2.23, B.y + B.h, false);
+T(B.x + 1.65, B.y + B.h + .2, 'window ~1.1 (est.)', { size:.1, fill:'var(--win)' });
+// outlets on left wall
+for (const oy of [1.1, 2.0]) {
+  el('circle', { cx:B.x + .1, cy:B.y + oy, r:.05, fill:'#fff', stroke:'#c00', 'stroke-width':.02 }, fixed);
+}
+T(B.x + .42, B.y + 1.55, 'outlets', { size:.1, fill:'#c00' });
+
+// ---------- Hallway (not measured) ----------
+const hx = B.x + B.w + WALL / 2 + .64 + .1, hw = L.x - WALL / 2 - .6 - .1 - hx;
+el('rect', { x:hx, y:B.y, width:hw, height:2.2, fill:'#f6f6f3', stroke:'var(--unsure)', 'stroke-width':.02, 'stroke-dasharray':'.06 .04' }, fixed);
+T(hx + hw / 2, B.y + .9, 'HALLWAY', { bold:true, size:.14, fill:'var(--muted)' });
+T(hx + hw / 2, B.y + 1.1, 'bathroom · entry', { size:.11, fill:'var(--muted)' });
+T(hx + hw / 2, B.y + 1.28, 'not measured', { size:.11, fill:'var(--muted)' });
+T(hx + hw / 2, B.y + 1.46, '(~20 m² unaccounted)', { size:.1, fill:'var(--muted)' });
+T(hx + hw / 2, B.y + 1.75, 'room positions', { size:.09, fill:'var(--unsure)' });
+T(hx + hw / 2, B.y + 1.88, 'relative to each', { size:.09, fill:'var(--unsure)' });
+T(hx + hw / 2, B.y + 2.01, 'other approximate', { size:.09, fill:'var(--unsure)' });
+
+// ---------- Living + kitchen ----------
+room(L);
+dim(L.x, L.y, L.x + L.w, L.y, '5.06', .35);
+dim(L.x + L.w + .45, L.y, L.x + L.w + .45, L.y + L.h, '5.94', 0);
+T(L.x + 2.9, L.y + 4.1, 'LIVING ROOM', { bold:true, size:.2 });
+T(L.x + 2.9, L.y + 4.38, '5.06 × 5.94 m incl. kitchen · 30 m²', { size:.12, fill:'#666' });
+
+const k0 = L.x + .97, kLen = 2.12;
+// run 1: counter + sink along top wall
+box(k0, L.y, kLen, .67, '');
+box(k0 + .88, L.y + .01, .65, .65, 'sink 65×65', { fill:'#fff', size:.09 });
+T(k0 + .44, L.y + .33, 'counter ~0.88', { size:.09, fill:'#666', parent:fixed });
+T(k0 + kLen - .295, L.y + .25, 'counter', { size:.09, fill:'#666', parent:fixed });
+T(k0 + kLen - .295, L.y + .42, '0.59', { size:.09, fill:'#666', parent:fixed });
+// aisle (assumed)
+el('rect', { x:k0, y:L.y + .67, width:kLen, height:AISLE, fill:'none', stroke:'var(--unsure)', 'stroke-width':.015, 'stroke-dasharray':'.06 .04' }, fixed);
+T(k0 + kLen / 2, L.y + .67 + AISLE / 2, `aisle — not measured (drawn ${AISLE.toFixed(1)} m)`, { size:.1, fill:'var(--unsure)' });
+// run 2: fridge + oven + counter, backed by a wall
+const r2 = L.y + .67 + AISLE;
+box(k0, r2, .7, .78, 'fridge', { unsure:true });
+box(k0 + .7, r2, .6, .78, 'oven', { unsure:true });
+box(k0 + 1.3, r2, kLen - 1.3, .78, 'counter', { size:.1, unsure:true });
+el('line', { x1:k0 - WALL / 2, y1:r2 + .78 + WALL / 2, x2:k0 + kLen + WALL / 2, y2:r2 + .78 + WALL / 2, stroke:'var(--wall)', 'stroke-width':WALL }, fixed);
+T(k0 + kLen / 2, r2 + .78 + .25, 'wall, 2.12 m — position depends on aisle width (?)', { size:.1, fill:'var(--unsure)' });
+// short walls enclose the kitchen at both ends of each counter run; only the aisle ends are open
+for (const wx of [k0 - WALL / 2, k0 + kLen + WALL / 2])
+  for (const [y0, y1] of [[L.y, L.y + .67], [r2, r2 + .78 + WALL]])
+    el('line', { x1:wx, y1:y0, x2:wx, y2:y1, stroke:'var(--wall)', 'stroke-width':WALL }, fixed);
+T(k0 - .25, L.y + 1.17, 'open', { size:.09, fill:'var(--unsure)', rot:-90 });
+T(k0 + kLen + .22, L.y + 1.17, 'open', { size:.09, fill:'var(--unsure)', rot:-90 });
+T(k0 + kLen / 2, L.y + .67 + AISLE / 2 + .17, 'only openings: the two aisle ends (?)', { size:.09, fill:'var(--unsure)' });
+T(k0 - .25, L.y + .3, 'KITCHEN', { size:.11, bold:true, rot:-90 });
+dim(k0 + kLen, L.y, L.x + L.w, L.y, '1.97', -.0001 + .12);
+
+// left wall: opening to hallway near top (assumed), closets 4 and 3
+gap(L.x, L.y + .05, L.x, L.y + .95);
+el('line', { x1:L.x, y1:L.y, x2:L.x, y2:L.y + 1.0, stroke:'var(--unsure)', 'stroke-width':.02, 'stroke-dasharray':'.06 .04' }, fixed);
+T(L.x - .38, L.y + .3, '← hallway (?)', { size:.1, fill:'var(--unsure)' });
+for (const [y0, nm] of [[.98, 'closet 4 ~1.2'], [2.18, 'closet 3 ~1.2']]) {
+  gap(L.x, L.y + y0 + .03, L.x, L.y + y0 + 1.17);
+  el('line', { x1:L.x, y1:L.y + y0, x2:L.x, y2:L.y + y0 + 1.2, stroke:'#999', 'stroke-width':.02, 'stroke-dasharray':'.08 .05' }, fixed);
+  box(L.x - WALL / 2 - .6, L.y + y0, .6, 1.2, nm, { rot:-90, unsure:true, fill:'#ece6d6', size:.1 });
+}
+T(L.x - WALL / 2 - .32, L.y + 3.55, 'built-in, depth ?', { size:.07, fill:'var(--unsure)' });
+dim(L.x, L.y + 2.18, L.x, L.y + L.h, '3.76 (measured, incl. closet 3)', .85);
+dim(L.x, L.y + 3.38, L.x, L.y + L.h, '~2.56 plain wall', -.25);
+
+// bottom wall window
+windowOn(L.x + 3.28, L.y + L.h, L.x + 4.43, L.y + L.h, false);
+T(L.x + 3.85, L.y + L.h + .2, 'window 1.15 · sill 0.95', { size:.1, fill:'var(--win)' });
+
+// right wall: second window, ~kitchen length (2.12) wide; exact position + sill not measured
+windowOn(L.x + L.w, L.y + .71, L.x + L.w, L.y + 2.83, true);
+T(L.x + L.w - .17, L.y + 1.77, 'window ~2.1 (position ?)', { size:.1, fill:'var(--unsure)', rot:-90 });
+// right wall: sliding balcony door, 2.4 from bottom
+windowOn(L.x + L.w, L.y + L.h - 2.4, L.x + L.w, L.y + L.h, false);
+T(L.x + L.w - .17, L.y + L.h - 1.2, 'sliding glass door 2.4', { size:.1, fill:'var(--win)', rot:-90 });
+el('rect', { x:L.x + L.w + .1, y:L.y + L.h - 2.4, width:.55, height:2.4, fill:'#f3f8f3', stroke:'var(--unsure)', 'stroke-width':.02, 'stroke-dasharray':'.06 .04' }, fixed);
+T(L.x + L.w + .38, L.y + L.h - 1.2, 'BALCONY (size ?)', { size:.11, fill:'var(--muted)', rot:-90 });
+
+// ---------- Furniture ----------
+// OUR_FURNITURE: what we actually own (W × D in cm). Keep in sync with furniture.md.
+// Optional 4th value: shape as rectangles [x, y, w, h] in cm inside the W × D box (for L shapes etc.).
+const OUR_FURNITURE = [
+  ["Gabe's dresser", 171, 50],
+  ["Mara's rack", 120, 40],
+  ["Gabe's black IKEA table", 110, 67],
+  // L table: 100 × 48 top, with the 20 × 82 part on its right side, both flush at the back
+  ["Mara's L table", 120, 82, [[0, 0, 100, 48], [100, 0, 20, 82]]],
+  ["Shelving unit", 110, 30],
+  ["White table", 75, 125],
+  ["Bookshelf with drawers", 40, 50],
+];
+// TO_BUY: target sizes for things we still need to buy (see "To buy" in furniture.md)
+const TO_BUY = [
+  ["Sofa — to buy (max ~220 × 95)", 210, 90],
+  ["TV 65\" (on dresser / wall)", 145, 8],
+  ["Ergonomic desk chair (to buy)", 68, 68],
+];
+const PRESETS = [
+  ['— choose a preset —', 0, 0],
+  ...OUR_FURNITURE.map(([n, w, d, parts]) => [n, w, d, 'Our furniture', parts]),
+  ...TO_BUY.map(([n, w, d]) => [n, w, d, 'To buy']),
+  ['Bed — Queen', 152, 203], ['Bed — Full', 137, 191], ['Bed — King', 193, 203], ['Bed — Twin', 97, 191],
+  ['Nightstand', 45, 40], ['Dresser', 120, 50], ['Wardrobe', 100, 60],
+  ['Sofa — 3 seat', 210, 90], ['Sofa — loveseat', 150, 90], ['Armchair', 80, 80], ['Coffee table', 100, 55],
+  ['TV stand', 150, 40], ['Dining table — 4 people', 120, 80], ['Dining table — 2 people', 80, 80], ['Dining chair', 45, 50],
+  ['Desk', 120, 60], ['Office chair', 60, 60], ['Bookshelf', 80, 30], ['Rug', 200, 140], ['Custom', 100, 50],
+];
+const sel = document.getElementById('preset');
+const groups = {};
+PRESETS.forEach(([n, , , g], i) => {
+  const grp = g || (i ? 'Generic sizes' : '');
+  const o = document.createElement('option'); o.value = i; o.textContent = n;
+  if (!grp) { sel.appendChild(o); return; }
+  if (!groups[grp]) { groups[grp] = document.createElement('optgroup'); groups[grp].label = grp; sel.appendChild(groups[grp]); }
+  groups[grp].appendChild(o);
+});
+let pending = null;   // shape of the chosen preset, used only if its size is left unchanged
+sel.onchange = () => { const [n, w, d, , parts] = PRESETS[sel.value]; if (!w) return;
+  document.getElementById('fname').value = n === 'Custom' ? '' : n; fw.value = w; fd.value = d;
+  pending = parts ? { name: n, w, d, parts } : null; };
+const fw = document.getElementById('fw'), fd = document.getElementById('fd');
+
+const KEY = 'moving-floorplan-v1';
+let items = JSON.parse(localStorage.getItem(KEY) || '[]');
+let selected = null;
+const layer = el('g', {});
+const normA = v => ((Math.round((+v || 0) / 90) * 90) % 360 + 360) % 360;
+items.forEach(it => { it.a = normA(it.a === undefined ? (it.rot ? 90 : 0) : it.a); delete it.rot; });   // older saves
+const save = () => localStorage.setItem(KEY, JSON.stringify(items));
+const dims = it => it.a % 180 ? [it.d / 100, it.w / 100] : [it.w / 100, it.d / 100];
+function turn(it, step) {            // rotate around the centre so the item doesn't jump
+  const [w0, h0] = dims(it), cx = it.x + w0 / 2, cy = it.y + h0 / 2;
+  it.a = (it.a + step + 360) % 360;
+  const [w1, h1] = dims(it);
+  it.x = Math.round((cx - w1 / 2) * 20) / 20; it.y = Math.round((cy - h1 / 2) * 20) / 20;
+  save(); render();
+}
+const HAS_BACK = /bed|sofa|loveseat|armchair|couch/i;
+function outerEdges(rects) {
+  const k = v => Math.round(v * 1000);   // mm keys avoid float mismatch
+  const xs = [...new Set(rects.flatMap(([x, , w]) => [k(x), k(x + w)]))].sort((a, b) => a - b);
+  const ys = [...new Set(rects.flatMap(([, y, , h]) => [k(y), k(y + h)]))].sort((a, b) => a - b);
+  const count = new Map(), add = key => count.set(key, (count.get(key) || 0) + 1);
+  for (const [x, y, w, h] of rects) {
+    const [x0, x1, y0, y1] = [k(x), k(x + w), k(y), k(y + h)];
+    const sx = xs.filter(v => v >= x0 && v <= x1), sy = ys.filter(v => v >= y0 && v <= y1);
+    for (let i = 0; i < sx.length - 1; i++) { add(`h ${sx[i]} ${sx[i + 1]} ${y0}`); add(`h ${sx[i]} ${sx[i + 1]} ${y1}`); }
+    for (let i = 0; i < sy.length - 1; i++) { add(`v ${sy[i]} ${sy[i + 1]} ${x0}`); add(`v ${sy[i]} ${sy[i + 1]} ${x1}`); }
+  }
+  return [...count].filter(([, n]) => n === 1).map(([key]) => {
+    const [t, a, b, c] = key.split(' '), [A, Bv, C] = [a / 1000, b / 1000, c / 1000];
+    return t === 'h' ? `M${A} ${C}H${Bv}` : `M${C} ${A}V${Bv}`;
+  }).join('');
+}
+function partRects(it) {
+  const W = it.w, D = it.d;
+  return (it.parts || [[0, 0, W, D]]).map(([x, y, w, h]) => ({
+    0:   [x, y, w, h],
+    90:  [D - y - h, x, h, w],
+    180: [W - x - w, D - y - h, w, h],
+    270: [y, W - x - w, h, w],
+  }[it.a]).map(v => v / 100));
+}
+
+function render() {
+  layer.replaceChildren();
+  const order = [...items.filter(i => i.id !== selected), ...items.filter(i => i.id === selected)];
+  for (const it of order) {
+    const [w, h] = dims(it);
+    const g = el('g', { class:'furn' + (it.id === selected ? ' sel' : ''), transform:`translate(${it.x} ${it.y})` }, layer);
+    const isRug = /rug/i.test(it.name);
+    const rects = partRects(it);
+    const fill = isRug ? 'rgba(122,166,214,.18)' : 'rgba(122,166,214,.75)';
+    if (!it.parts) {
+      el('rect', { class:'outline', width:w, height:h, rx:.03, fill, stroke:'#3d6fa6', 'stroke-width':.02, 'stroke-dasharray': isRug ? '.05 .04' : '' }, g);
+    } else {          // joined shape: fill every part (no overlap), then outline only the outer edges
+      el('path', { d: rects.map(([x, y, w2, h2]) => `M${x} ${y}h${w2}v${h2}h${-w2}z`).join(''), fill, stroke:'none' }, g);
+      el('path', { class:'outline', d: outerEdges(rects), fill:'none', stroke:'#3d6fa6', 'stroke-width':.02 }, g);
+    }
+    if (HAS_BACK.test(it.name)) {   // headboard / sofa back: top edge at 0°, then clockwise
+      const t = .08, b = { 0:[0, 0, w, t], 90:[w - t, 0, t, h], 180:[0, h - t, w, t], 270:[0, 0, t, h] }[it.a];
+      el('rect', { x:b[0], y:b[1], width:b[2], height:b[3], fill:'#2f5d8f' }, g);
+    }
+    const [lx, ly, lw, lh] = rects.reduce((a, b) => a[2] * a[3] >= b[2] * b[3] ? a : b, [0, 0, w, h]);   // label the biggest part
+    const fs = Math.max(.07, Math.min(.13, Math.min(lw, lh) / 4));
+    const vert = lh > lw * 1.6;
+    T(lx + lw / 2, ly + lh / 2 - fs * .6, it.name, { size:fs, parent:g, rot: vert ? -90 : 0 });
+    if (!vert) T(lx + lw / 2, ly + lh / 2 + fs * .7, it.parts ? 'L shape' : `${it.w}×${it.d}`, { size:fs * .85, fill:'#234', parent:g });
+    g.addEventListener('pointerdown', e => startDrag(e, it));
+    if (it.id === selected) {        // on-item turn buttons
+      [[-90, '⟲', -.02], [90, '⟳', .28]].forEach(([step, ch, dx]) => {
+        const bt = el('g', { transform:`translate(${w + .06 + dx} ${-.08})`, style:'cursor:pointer' }, g);
+        el('circle', { r:.12, fill:'#fff', stroke:'#1d4ed8', 'stroke-width':.02 }, bt);
+        T(0, .01, ch, { size:.17, fill:'#1d4ed8', parent:bt });
+        bt.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); turn(it, step); });
+      });
+    }
+  }
+  const ul = document.getElementById('items'); ul.replaceChildren();
+  for (const it of items) {
+    const li = document.createElement('li'); if (it.id === selected) li.className = 'sel';
+    const nm = document.createElement('span'); nm.textContent = it.name + ' '; const sm = document.createElement('small'); sm.style.color = '#888'; sm.textContent = `${it.w}×${it.d}` + (it.a ? ` · ${it.a}°` : ''); nm.appendChild(sm); li.appendChild(nm);
+    const bR = document.createElement('button'); bR.textContent = '⟳'; bR.title = 'Rotate';
+    bR.onclick = ev => { ev.stopPropagation(); turn(it, 90); };
+    const bX = document.createElement('button'); bX.textContent = '✕'; bX.title = 'Remove';
+    bX.onclick = ev => { ev.stopPropagation(); items = items.filter(x => x !== it); save(); render(); };
+    const span = document.createElement('span'); span.append(bR, ' ', bX); li.appendChild(span);
+    li.onclick = () => { selected = it.id; render(); };
+    ul.appendChild(li);
+  }
+}
+function toSvg(e) { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); }
+function startDrag(e, it) {
+  e.preventDefault(); selected = it.id;
+  const p0 = toSvg(e), ox = it.x, oy = it.y;
+  const move = ev => { const p = toSvg(ev); it.x = Math.round((ox + p.x - p0.x) * 20) / 20; it.y = Math.round((oy + p.y - p0.y) * 20) / 20; render(); };
+  const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); save(); render(); };
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+  render();
+}
+document.getElementById('add').onclick = () => {
+  const w = +fw.value, d = +fd.value, name = document.getElementById('fname').value.trim() || 'Item';
+  if (!(w > 0 && d > 0)) { fw.focus(); return; }
+  const it = { id: Date.now() + Math.random(), name, w, d, a:0, x: L.x + 2.0, y: L.y + 3.6 };
+  if (pending && pending.w === w && pending.d === d && pending.name === name) it.parts = pending.parts.map(r => [...r]);
+  pending = null; sel.selectedIndex = 0;
+  items.push(it); selected = it.id; save(); render();
+};
+window.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const it = items.find(x => x.id === selected); if (!it) return;
+  if (e.key === 'r') turn(it, 90);
+  if (e.key === 'R') turn(it, -90);
+  if (e.key === 'Delete' || e.key === 'Backspace') { items = items.filter(x => x !== it); selected = null; save(); render(); }
+});
+svg.addEventListener('pointerdown', e => { if (e.target === svg || !e.target.closest('.furn')) { selected = null; render(); } });
+
+// export positions relative to the room each item sits in (readable for a person or an AI)
+const io = document.getElementById('io');
+document.getElementById('exp').onclick = () => {
+  io.value = JSON.stringify({ units:'cm for size, m for position (from room top-left); angle clockwise, 0 = back/headboard at top', items: items.map(it => {
+    const cx = it.x + dims(it)[0] / 2;
+    const r = cx >= L.x - .7 ? ['living', L] : cx < hx ? ['bedroom', B] : ['hallway', { x:hx, y:B.y }];   // built-in closets count with their room
+    return { name:it.name, w:it.w, d:it.d, ...(it.parts ? { parts:it.parts } : {}), angle:it.a, room:r[0], x:+(it.x - r[1].x).toFixed(2), y:+(it.y - r[1].y).toFixed(2) };
+  }) }, null, 1);
+  io.select();
+};
+// LAYOUTS: copies of the files in layouts/ (keep in sync)
+const LAYOUTS = { A: {"items": [{"name": "Bed — Queen (size ?)", "w": 152, "d": 203, "angle": 180, "room": "bedroom", "x": 1.22, "y": 1.06}, {"name": "Gabe's dresser", "w": 171, "d": 50, "angle": 270, "room": "bedroom", "x": 0, "y": 1.3}, {"name": "Mara's rack", "w": 120, "d": 40, "angle": 90, "room": "bedroom", "x": 3.6, "y": 0.8}]},
+  B: {"items": [{"name": "Bed — Queen (size ?)", "w": 152, "d": 203, "angle": 270, "room": "bedroom", "x": 0, "y": 0.79}, {"name": "Nightstand", "w": 45, "d": 40, "angle": 270, "room": "bedroom", "x": 0, "y": 0.34}, {"name": "Nightstand", "w": 45, "d": 40, "angle": 270, "room": "bedroom", "x": 0, "y": 2.31}, {"name": "Mara's rack", "w": 120, "d": 40, "angle": 0, "room": "bedroom", "x": 2.24, "y": 2.69}, {"name": "Gabe's dresser", "w": 171, "d": 50, "angle": 0, "room": "living", "x": 1.18, "y": 2.55}, {"name": "Sofa — to buy (max ~220 × 95)", "w": 210, "d": 90, "angle": 180, "room": "living", "x": 0.97, "y": 5.04}, {"name": "TV 65\" (on dresser / wall)", "w": 145, "d": 8, "angle": 0, "room": "living", "x": 1.31, "y": 2.6}]},
+  C: {"items": [{"name": "Bed — Queen (size ?)", "w": 152, "d": 203, "angle": 270, "room": "bedroom", "x": 0, "y": 0.79}, {"name": "Nightstand", "w": 45, "d": 40, "angle": 270, "room": "bedroom", "x": 0, "y": 0.34}, {"name": "Nightstand", "w": 45, "d": 40, "angle": 270, "room": "bedroom", "x": 0, "y": 2.31}, {"name": "Mara's rack", "w": 120, "d": 40, "angle": 0, "room": "bedroom", "x": 2.24, "y": 2.69}, {"name": "Gabe's dresser", "w": 171, "d": 50, "angle": 0, "room": "living", "x": 1.18, "y": 2.55}, {"name": "TV 65\" (on dresser / wall)", "w": 145, "d": 8, "angle": 0, "room": "living", "x": 1.31, "y": 2.6}, {"name": "Sofa — to buy (max ~220 × 95)", "w": 210, "d": 90, "angle": 180, "room": "living", "x": 0.97, "y": 5.04}, {"name": "Coffee table", "w": 100, "d": 55, "angle": 0, "room": "living", "x": 1.52, "y": 4.04}, {"name": "Mara's L table", "w": 120, "d": 82, "parts": [[0, 0, 100, 48], [100, 0, 20, 82]], "angle": 0, "room": "living", "x": 3.86, "y": 0}, {"name": "Mara's ergonomic chair (to buy)", "w": 68, "d": 68, "angle": 0, "room": "living", "x": 4.1, "y": 0.55}, {"name": "Gabe's black IKEA table", "w": 110, "d": 67, "angle": 90, "room": "living", "x": 4.39, "y": 1.35}, {"name": "Gabe's ergonomic chair (to buy)", "w": 68, "d": 68, "angle": 0, "room": "living", "x": 3.68, "y": 1.55}, {"name": "White table", "w": 125, "d": 75, "angle": 90, "room": "living", "x": 0, "y": 3.45}, {"name": "Dining chair", "w": 45, "d": 50, "angle": 90, "room": "living", "x": 0.8, "y": 3.6}, {"name": "Dining chair", "w": 45, "d": 50, "angle": 90, "room": "living", "x": 0.8, "y": 4.15}, {"name": "Shelving unit", "w": 110, "d": 30, "angle": 90, "room": "living", "x": 0, "y": 4.75}, {"name": "Bookshelf with drawers", "w": 40, "d": 50, "angle": 0, "room": "living", "x": 3.25, "y": 0}]},
+  D: {"items": [{"name": "Bed — Queen (size ?)", "w": 152, "d": 203, "angle": 270, "room": "bedroom", "x": 0, "y": 0.79}, {"name": "Nightstand", "w": 45, "d": 40, "angle": 270, "room": "bedroom", "x": 0, "y": 0.34}, {"name": "Nightstand", "w": 45, "d": 40, "angle": 270, "room": "bedroom", "x": 0, "y": 2.31}, {"name": "Mara's rack", "w": 120, "d": 40, "angle": 0, "room": "bedroom", "x": 2.24, "y": 2.69}, {"name": "Gabe's dresser", "w": 171, "d": 50, "angle": 0, "room": "living", "x": 1.18, "y": 2.55}, {"name": "TV 65\" (on dresser / wall)", "w": 145, "d": 8, "angle": 0, "room": "living", "x": 1.31, "y": 2.6}, {"name": "Sofa — to buy (max ~220 × 95)", "w": 210, "d": 90, "angle": 180, "room": "living", "x": 0.97, "y": 5.04}, {"name": "Coffee table", "w": 100, "d": 55, "angle": 0, "room": "living", "x": 1.52, "y": 4.04}, {"name": "Mara's L table", "w": 120, "d": 82, "parts": [[0, 0, 100, 48], [100, 0, 20, 82]], "angle": 0, "room": "living", "x": 3.86, "y": 0}, {"name": "Mara's ergonomic chair (to buy)", "w": 68, "d": 68, "angle": 0, "room": "living", "x": 4.1, "y": 0.55}, {"name": "Gabe's black IKEA table", "w": 110, "d": 67, "angle": 90, "room": "living", "x": 0, "y": 3.45}, {"name": "Gabe's ergonomic chair (to buy)", "w": 68, "d": 68, "angle": 0, "room": "living", "x": 0.72, "y": 3.65}, {"name": "White table", "w": 125, "d": 75, "angle": 0, "room": "living", "x": 3.2, "y": 5.19}, {"name": "Dining chair", "w": 45, "d": 50, "angle": 0, "room": "living", "x": 3.35, "y": 4.62}, {"name": "Dining chair", "w": 45, "d": 50, "angle": 0, "room": "living", "x": 3.95, "y": 4.62}, {"name": "Shelving unit", "w": 110, "d": 30, "angle": 90, "room": "living", "x": 0, "y": 4.75}, {"name": "Bookshelf with drawers", "w": 40, "d": 50, "angle": 0, "room": "living", "x": 3.25, "y": 0}]} };
+const showStatus = (msg, bad) => { const e = document.getElementById('status'); e.textContent = msg; e.style.color = bad ? '#b91c1c' : '#15803d'; };
+function loadData(data) {
+    const next = data.items.map(o => { const r = o.room === 'bedroom' ? B : o.room === 'hallway' ? { x:hx, y:B.y } : L;
+      return { id: Date.now() + Math.random(), name:String(o.name), a: normA(o.angle ?? (o.rotated ? 90 : 0)), w:+o.w, d:+o.d, x:r.x + +o.x, y:r.y + +o.y,
+        ...(Array.isArray(o.parts) ? { parts: o.parts.map(q => q.map(Number)) } : {}) }; });
+    if (next.some(i => !(i.w > 0 && i.d > 0 && isFinite(i.x) && isFinite(i.y)) || (i.parts && !(i.parts.length && i.parts.every(q => q.length === 4 && q.every(isFinite) && q[2] > 0 && q[3] > 0 && q[0] >= 0 && q[1] >= 0 && q[0] + q[2] <= i.w && q[1] + q[3] <= i.d))))) throw 0;
+    items = next; selected = null; save(); render();
+    return next.length;
+}
+document.querySelectorAll('[data-layout]').forEach(b => b.onclick = () => {
+  const n = loadData(LAYOUTS[b.dataset.layout]); showStatus(`Loaded ${b.textContent} (${n} items).`);
+});
+document.getElementById('imp').onclick = () => {
+  try {
+    const data = JSON.parse(io.value.trim());
+    showStatus(`Imported ${loadData(data)} items.`);
+  } catch { showStatus('Could not read that — select everything in the box, paste the exact text from Export or a layout file, and try again.', true); }
+};
+document.getElementById('clr').onclick = () => { items = []; selected = null; save(); render(); };
+
+render();
+</script>
+</body>
+</html>
