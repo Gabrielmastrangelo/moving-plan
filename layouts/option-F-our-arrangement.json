@@ -1,0 +1,171 @@
+{
+ "items": [
+  {
+   "name": "Bed — Queen (size ?)",
+   "w": 152,
+   "d": 203,
+   "angle": 270,
+   "room": "bedroom",
+   "x": 0,
+   "y": 0.79
+  },
+  {
+   "name": "Nightstand",
+   "w": 45,
+   "d": 40,
+   "angle": 270,
+   "room": "bedroom",
+   "x": 0,
+   "y": 0.34
+  },
+  {
+   "name": "Nightstand",
+   "w": 45,
+   "d": 40,
+   "angle": 270,
+   "room": "bedroom",
+   "x": 0,
+   "y": 2.31
+  },
+  {
+   "name": "Mara's rack",
+   "w": 120,
+   "d": 40,
+   "angle": 0,
+   "room": "bedroom",
+   "x": 2.24,
+   "y": 2.69
+  },
+  {
+   "name": "Gabe's dresser",
+   "w": 171,
+   "d": 50,
+   "angle": 90,
+   "room": "living",
+   "x": 0.05,
+   "y": 4.2
+  },
+  {
+   "name": "TV 65\" (on dresser / wall)",
+   "w": 145,
+   "d": 8,
+   "angle": 270,
+   "room": "living",
+   "x": 0.05,
+   "y": 4.4
+  },
+  {
+   "name": "Sofa — to buy (max ~220 × 95)",
+   "w": 210,
+   "d": 90,
+   "angle": 90,
+   "room": "living",
+   "x": 2.05,
+   "y": 3.8
+  },
+  {
+   "name": "Coffee table",
+   "w": 100,
+   "d": 55,
+   "angle": 90,
+   "room": "living",
+   "x": 1,
+   "y": 4.5
+  },
+  {
+   "name": "Mara's L table",
+   "w": 120,
+   "d": 82,
+   "parts": [
+    [
+     0,
+     0,
+     100,
+     48
+    ],
+    [
+     100,
+     0,
+     20,
+     82
+    ]
+   ],
+   "angle": 90,
+   "room": "living",
+   "x": 4.15,
+   "y": 4.65
+  },
+  {
+   "name": "Mara's ergonomic chair (to buy)",
+   "w": 68,
+   "d": 68,
+   "angle": 180,
+   "room": "living",
+   "x": 3.65,
+   "y": 4.85
+  },
+  {
+   "name": "Gabe's black IKEA table",
+   "w": 110,
+   "d": 67,
+   "angle": 180,
+   "room": "living",
+   "x": 0.85,
+   "y": 2.55
+  },
+  {
+   "name": "Gabe's ergonomic chair (to buy)",
+   "w": 68,
+   "d": 68,
+   "angle": 0,
+   "room": "living",
+   "x": 2.1,
+   "y": 2.55
+  },
+  {
+   "name": "Shelving unit",
+   "w": 110,
+   "d": 30,
+   "angle": 90,
+   "room": "living",
+   "x": 3,
+   "y": 4.75
+  },
+  {
+   "name": "Bookshelf with drawers",
+   "w": 40,
+   "d": 50,
+   "angle": 270,
+   "room": "living",
+   "x": 0.3,
+   "y": 0.1
+  },
+  {
+   "name": "White table",
+   "w": 125,
+   "d": 75,
+   "angle": 270,
+   "room": "living",
+   "x": 3.75,
+   "y": 0.7
+  },
+  {
+   "name": "Dining chair",
+   "w": 45,
+   "d": 50,
+   "angle": 0,
+   "room": "living",
+   "x": 3.85,
+   "y": 0.15
+  },
+  {
+   "name": "Dining chair",
+   "w": 45,
+   "d": 50,
+   "angle": 180,
+   "room": "living",
+   "x": 3.9,
+   "y": 2.05
+  }
+ ]
+}
